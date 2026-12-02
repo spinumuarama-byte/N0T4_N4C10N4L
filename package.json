@@ -1,0 +1,40 @@
+{
+  "name": "nfse-nacional",
+  "version": "0.1.0",
+  "description": "Emissão de NFS-e pelo Padrão Nacional brasileiro (Sefin Nacional / ADN): monta a DPS, assina em XMLDSig, envia por mTLS, cancela e busca o DANFSe.",
+  "keywords": ["nfse", "nfs-e", "nota fiscal", "sefin", "adn", "dps", "danfse", "brasil"],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./danfse-pdf": "./src/danfse-pdf.mjs"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "xml-crypto": "^6.1.2"
+  },
+  "peerDependencies": {
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4"
+  },
+  "peerDependenciesMeta": {
+    "jspdf": {
+      "optional": true
+    },
+    "jspdf-autotable": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "xmllint-wasm": "^5.0.1"
+  }
+}

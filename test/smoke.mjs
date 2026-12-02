@@ -1,0 +1,199 @@
+/**
+ * Teste de fumaça: monta, assina e valida sem falar com a Receita.
+ *
+ * Usa um certificado descartável gerado na hora. Isso importa: dá para rodar
+ * o teste em qualquer máquina e em CI, sem o A1 de ninguém e sem emitir nada.
+ *
+ * O que ele prova:
+ *   1. O DPS gerado passa no XSD OFICIAL do Padrão Nacional.
+ *   2. A assinatura XMLDSig é produzida com os algoritmos certos.
+ *   3. O pedido de cancelamento também passa no XSD oficial.
+ *   4. As regras de pré-envio pegam os erros que custam um número de DPS.
+ *
+ * O item 1 é o que mais vale: descobrir erro de esquema por rejeição da
+ * Receita queima um número que não pode ser reaproveitado.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
+import { validateXML } from "xmllint-wasm";
+import { criarEmissor, conferirRegras } from "../src/index.mjs";
+import { montarCancelamento, assinarEvento } from "../src/evento.mjs";
+import { normalizarConfig } from "../src/config.mjs";
+
+let falhas = 0;
+const ok = (nome) => console.log(`  ok   ${nome}`);
+const falhou = (nome, detalhe) => {
+  falhas++;
+  console.log(`  FALHA ${nome}\n        ${detalhe}`);
+};
+const conferir = (nome, condicao, detalhe = "") =>
+  condicao ? ok(nome) : falhou(nome, detalhe);
+
+// ---- certificado descartável ----------------------------------------------
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nfse-teste-"));
+process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const keyPath = path.join(tmp, "k.pem");
+const certPath = path.join(tmp, "c.pem");
+execFileSync("openssl", [
+  "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+  "-keyout", keyPath, "-out", certPath, "-days", "1",
+  // O CNPJ no CN imita o certificado e-CNPJ real, que é como o diagnóstico
+  // confere se o certificado pertence ao emitente.
+  "-subj", "/CN=EMPRESA DE TESTE LTDA:11222333000181",
+], { stdio: "pipe" });
+
+const certificado = {
+  cert: fs.readFileSync(certPath, "utf8"),
+  key: fs.readFileSync(keyPath, "utf8"),
+};
+
+const base = {
+  ambiente: "homologacao",
+  emitente: { cnpj: "11222333000181", municipio: "4115200", serie: 1, email: "teste@exemplo.com" },
+  servico: { cTribNac: "150307", cTribMun: "001", descricao: "Serviço de teste.", pTotTribSN: "6.00" },
+  certificado,
+  verAplic: "teste-1.0",
+};
+
+const esquemas = fs
+  .readdirSync(path.join(import.meta.dirname, "schemas"))
+  .filter((f) => f.endsWith(".xsd"))
+  .map((fileName) => ({
+    fileName,
+    contents: fs.readFileSync(path.join(import.meta.dirname, "schemas", fileName), "utf8"),
+  }));
+
+async function validarNoXsd(xml, esquemaPrincipal) {
+  const r = await validateXML({
+    xml: [{ fileName: "doc.xml", contents: xml }],
+    schema: esquemas.filter((e) => e.fileName === esquemaPrincipal).map((e) => e.contents),
+    preload: esquemas,
+  });
+  return r.valid ? null : r.errors.map((e) => e.rawMessage ?? e.message).join("; ");
+}
+
+// ---- 1. configuração --------------------------------------------------------
+console.log("\n[1] configuração");
+try {
+  normalizarConfig({ ...base, emitente: { ...base.emitente, serie: 70000 } });
+  falhou("série 70000 deve ser recusada", "aceitou a faixa do Emissor Web");
+} catch (e) {
+  conferir("série 70000 recusada (E0010 antes de existir)", /E0010/.test(e.message), e.message);
+}
+try {
+  normalizarConfig({ ...base, emitente: { ...base.emitente, municipio: "4115" } });
+  falhou("município curto deve ser recusado", "aceitou código fora do padrão IBGE");
+} catch {
+  ok("município fora do padrão IBGE recusado");
+}
+
+const nfse = criarEmissor(base);
+conferir("ambiente padrão é homologação", criarEmissor({ ...base, ambiente: undefined }).config.ambiente === "homologacao");
+
+// ---- 2. DPS para pessoa jurídica -------------------------------------------
+console.log("\n[2] DPS — tomador pessoa jurídica");
+const pj = {
+  numero: 1,
+  tomador: {
+    documento: "48089450000129",
+    nome: "CLIENTE & CIA LTDA",
+    cep: "87900000",
+    logradouro: "BRASIL",
+    numero: "1116",
+    complemento: "ANDAR TERREO",
+    bairro: "CENTRO",
+    municipio: "4113502",
+  },
+  municipioPrestacao: "4113502",
+  valor: 2000,
+  competencia: "2026-05-12",
+};
+const dpsPj = nfse.montar(pj);
+conferir("Id tem 45 caracteres", dpsPj.id.length === 45, dpsPj.id);
+conferir("razão social com & foi escapada", dpsPj.xml.includes("CLIENTE &amp; CIA"));
+conferir("erro de XSD não aparece", (await validarNoXsd(dpsPj.xml, "DPS_v1.01.xsd")) === null,
+  await validarNoXsd(dpsPj.xml, "DPS_v1.01.xsd"));
+
+const assinadoPj = nfse.assinar(dpsPj.xml, dpsPj.id);
+conferir("assinatura gerada", assinadoPj.includes("<SignatureValue>"));
+conferir("certificado embutido", assinadoPj.includes("<X509Certificate>"));
+conferir(
+  "canonicalização WithComments",
+  assinadoPj.includes("xml-exc-c14n#WithComments"),
+  "a variante sem comentários muda o digest e a Receita recusa",
+);
+conferir("XML assinado continua válido no XSD",
+  (await validarNoXsd(assinadoPj, "DPS_v1.01.xsd")) === null,
+  await validarNoXsd(assinadoPj, "DPS_v1.01.xsd"));
+
+// ---- 3. DPS para pessoa física ---------------------------------------------
+console.log("\n[3] DPS — tomador pessoa física");
+const dpsPf = nfse.montar({
+  ...pj,
+  numero: 2,
+  tomador: { documento: "11144477735", nome: "FULANO DE TAL" },
+});
+conferir("usa CPF", dpsPf.xml.includes("<CPF>11144477735</CPF>"));
+conferir("não inventa endereço", !dpsPf.xml.includes("<end>"));
+conferir("passa no XSD", (await validarNoXsd(dpsPf.xml, "DPS_v1.01.xsd")) === null,
+  await validarNoXsd(dpsPf.xml, "DPS_v1.01.xsd"));
+
+// ---- 4. competência no futuro (E0015) ---------------------------------------
+console.log("\n[4] competência");
+const futuro = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+const dpsFuturo = nfse.montar({ ...pj, numero: 3, competencia: futuro });
+conferir(
+  "competência futura é puxada para hoje",
+  !dpsFuturo.xml.includes(`<dCompet>${futuro}</dCompet>`),
+  "sairia E0015: competência posterior à emissão",
+);
+
+// ---- 5. regras de pré-envio --------------------------------------------------
+console.log("\n[5] regras conferidas antes de enviar");
+const cfg = nfse.config;
+const pega = (dados, codigo) =>
+  conferirRegras(cfg, dados).some((p) => p.codigo === codigo);
+
+conferir("CNPJ inválido vira E0188",
+  pega({ ...pj, tomador: { documento: "11111111111111", nome: "X" } }, "E0188"));
+conferir("CPF inválido vira E0206",
+  pega({ ...pj, tomador: { documento: "12345678900", nome: "X" } }, "E0206"));
+conferir("emitir para o próprio CNPJ vira E0202",
+  pega({ ...pj, tomador: { documento: cfg.emitente.cnpj, nome: "EU" } }, "E0202"));
+conferir("município de prestação ausente vira E0302",
+  pega({ ...pj, municipioPrestacao: "" }, "E0302"));
+conferir("valor zero é barrado", conferirRegras(cfg, { ...pj, valor: 0 }).length > 0);
+conferir("nota correta não acusa nada", conferirRegras(cfg, pj).length === 0,
+  JSON.stringify(conferirRegras(cfg, pj)));
+
+// ---- 6. cancelamento ---------------------------------------------------------
+console.log("\n[6] pedido de cancelamento");
+const chave = "41152002265730965000185000000000003226121873963650";
+const canc = montarCancelamento(cfg, {
+  chaveAcesso: chave,
+  motivo: "Servico nao foi prestado ao cliente.",
+});
+conferir("Id = PRE + chave + tipo, sem sequência", canc.id === `PRE${chave}101101`, canc.id);
+conferir("nPedRegEvento não aparece", !canc.xml.includes("nPedRegEvento"),
+  "o campo saiu do leiaute; mantê-lo causa rejeição");
+conferir("passa no XSD", (await validarNoXsd(canc.xml, "pedRegEvento_v1.01.xsd")) === null,
+  await validarNoXsd(canc.xml, "pedRegEvento_v1.01.xsd"));
+
+const cancAssinado = assinarEvento(canc.xml, canc.id, certificado);
+conferir("evento assinado passa no XSD",
+  (await validarNoXsd(cancAssinado, "pedRegEvento_v1.01.xsd")) === null,
+  await validarNoXsd(cancAssinado, "pedRegEvento_v1.01.xsd"));
+
+try {
+  montarCancelamento(cfg, { chaveAcesso: chave, motivo: "curto" });
+  falhou("motivo curto deve ser recusado", "aceitou");
+} catch {
+  ok("motivo curto demais recusado");
+}
+
+// ---- resultado ---------------------------------------------------------------
+console.log(falhas === 0 ? "\nTudo certo.\n" : `\n${falhas} falha(s).\n`);
+process.exit(falhas === 0 ? 0 : 1);
