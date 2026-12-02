@@ -7,7 +7,7 @@ e busca o DANFSe.
 Sem estado, sem banco, sem framework: recebe dados, devolve dados.
 
 ```bash
-npm install github:radiancemga-dotcom/nfse-nacional
+npm install github:spinumuarama-byte/nfse-nacional
 ```
 
 ---
