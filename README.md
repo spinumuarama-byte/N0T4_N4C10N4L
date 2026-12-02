@@ -135,18 +135,43 @@ cobrança sem nota válida costuma voltar para a fila de faturamento, mandar
 sempre `1` faz o sistema refaturar serviço que não aconteceu. Pergunte ao
 usuário e guarde o código junto da nota.
 
-Depois de cancelar, confirme **na Receita** — o `ok: true` diz que ela aceitou
-o pedido, não que o evento entrou na nota:
+A nota **não some** quando é cancelada: ela continua existindo, e o que muda é
+a lista de eventos dela. Perguntar "a nota existe?" responde "sim" nos dois
+casos — por isso a conferência tem de olhar os eventos, não a nota.
 
 ```js
 const c = await nfse.cancelamentoRegistrado(chaveAcesso);
-c.registrado;   // true quando o evento 101101 está na lista da nota
-c.bruto;        // corpo cru, porque o formato desta resposta não é documentado
+c.registrado;   // true | false | null
+c.ondeConferir; // presente quando registrado === null
 ```
 
-A nota **não some** quando é cancelada: ela continua existindo e o que muda é
-a lista de eventos dela. Por isso a consulta é no ADN (`consultarEventos`) e
-não no Sefin — perguntar "a nota existe?" responderia "sim" nos dois casos.
+`registrado` tem três estados porque a conferência pode simplesmente não
+acontecer:
+
+| Valor | Quer dizer |
+|---|---|
+| `true` | o evento 101101 apareceu na resposta |
+| `false` | a rota respondeu (2xx) e não lista o evento |
+| `null` | **não deu para conferir** — rota fora do ar, 404, conexão derrubada |
+
+⚠️ **Hoje `null` é o caso comum.** A rota de eventos do ADN está documentada,
+mas não foi possível fazê-la responder com certificado de contribuinte contra
+a produção (medido em dez/2026; a tabela de respostas está no comentário de
+`consultarEventos`, em `src/sefin.mjs`). No mesmo período o DANFSe do ADN
+estava em 503 e o feed de DFe derrubava a conexão — é a distribuição do ADN,
+não o seu caminho.
+
+Enquanto for assim, a conferência autoritativa é a **consulta pública** do
+portal (<https://www.nfse.gov.br/consultapublica>), que tem captcha e portanto
+é tarefa de gente. O cancelamento aparece lá num bloco *"Evento de
+Cancelamento de NFS-e"*, com autor e data. Repare: o campo **"Situação da
+NFS-e" continua `100 - NFS-e Gerada`** mesmo em nota cancelada — ele descreve
+a geração, não a validade. Quem conta o cancelamento é o bloco de evento.
+
+O que **você controla** é guardar o XML do evento que a Receita devolve no
+cancelamento (`eventoXmlGZipB64` na resposta). Ele é o comprovante, do mesmo
+jeito que o XML da nota: assinado, com a data de registro. Sem ele sobra o
+status no seu banco, que é palavra sua.
 
 ### DANFSe (o PDF)
 

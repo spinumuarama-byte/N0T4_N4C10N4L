@@ -113,12 +113,35 @@ export function consultarPorDps(cfg, idDps) {
 }
 
 /**
- * Lista os eventos registrados numa nota. Fica no ADN, não no Sefin.
+ * Tenta listar os eventos registrados numa nota, no ADN.
  *
- * É o que confirma um cancelamento de verdade: o 2xx do envio prova que a
- * Receita aceitou o pedido naquele instante; quem prova que o evento ficou
- * registrado é esta lista — e é ela que um fiscal consulta. A nota continua
- * existindo depois de cancelada; o que muda é esta lista.
+ * LEIA ANTES DE CONFIAR NA RESPOSTA. Esta rota está no Manual dos
+ * Contribuintes — API ADN, mas **não foi possível fazê-la responder** com
+ * certificado de contribuinte contra a produção (dez/2026). Medido, uma
+ * requisição por linha:
+ *
+ * | Rota                                            | Resposta |
+ * |-------------------------------------------------|----------|
+ * | `GET adn /NFSe/{chave}/Eventos`                  | 404 com CORPO VAZIO |
+ * | `GET adn /nfse/{chave}/eventos`                  | 404 com corpo vazio |
+ * | `GET adn /contribuintes/NFSe/{chave}/Eventos`    | 404 com JSON: E2241 "Chave de acesso da NFS-e não referencia o Contribuinte solicitante", `NENHUM_DOCUMENTO_LOCALIZADO` |
+ * | `GET adn /contribuintes/DFe/0`                   | conexão derrubada (ECONNRESET) |
+ * | `GET sefin /sefinnacional/nfse/{chave}/eventos`  | 405 — existe, mas só aceita POST |
+ *
+ * Corpo vazio e corpo em JSON dizem coisas diferentes: uma rota que existe
+ * responde no formato da API, mesmo para recusar. Corpo vazio é assinatura
+ * de caminho inexistente. Já o E2241 é uma rota que existe e recusa — e no
+ * mesmo período o DANFSe do ADN estava em 503 e o feed de DFe derrubava a
+ * conexão, o que aponta para a distribuição do ADN sem índice do documento,
+ * não para o caminho errado.
+ *
+ * Enquanto isso, a mesma nota respondia normalmente no Sefin (HTTP 200,
+ * XML assinado) e o cancelamento aparecia registrado na consulta pública do
+ * portal. Ou seja: o evento existe; falta leitura por API.
+ *
+ * A função fica aqui porque a rota é a documentada e pode voltar a
+ * funcionar. Trate a resposta como "pode não vir" — nunca como prova de que
+ * a nota não foi cancelada.
  */
 export function consultarEventos(cfg, chaveAcesso) {
   return requisicao(cfg, {

@@ -21,6 +21,12 @@ export { montarDps, montarIdDps, competenciaValida, hojeSP, dataHoraEmissao };
 export { assinarDps, conferirRegras, descreverErro, listarErros, descompactar };
 export { consultarEventos };
 
+/**
+ * Consulta pública do portal. É a conferência autoritativa quando a API não
+ * responde — tem captcha, então é para mostrar ao usuário, não para chamar.
+ */
+export const CONSULTA_PUBLICA = "https://www.nfse.gov.br/consultapublica";
+
 const extrairChave = (j) => j?.chaveAcesso ?? j?.ChaveAcesso ?? j?.chave ?? null;
 const extrairTag = (xml, t) => xml?.match(new RegExp(`<${t}>([^<]+)</${t}>`))?.[1] ?? null;
 
@@ -136,27 +142,62 @@ export function criarEmissor(configEntrada) {
     consultarEventos: (chaveAcesso) => consultarEventos(cfg, chaveAcesso),
 
     /**
-     * Confere NA RECEITA se o cancelamento ficou registrado.
+     * Tenta conferir NA RECEITA se o cancelamento ficou registrado.
      *
      * Vale rodar depois de cancelar: o `ok: true` de `cancelar` diz que a
-     * Receita aceitou o pedido, não que o evento entrou na nota. Só esta
-     * lista prova isso — e é ela que um fiscal consulta.
+     * Receita aceitou o pedido, não que o evento entrou na nota.
      *
-     * O formato da resposta não está documentado e muda entre as rotas, por
-     * isso a procura é pelo tipo do evento no corpo cru, que vem junto para
-     * você inspecionar quando a resposta surpreender.
+     * `registrado` tem TRÊS estados de propósito:
+     *
+     *   - `true`  — o evento 101101 apareceu na resposta;
+     *   - `false` — a rota respondeu e não lista o evento;
+     *   - `null`  — **não deu para conferir** (rota fora do ar, 404, conexão
+     *     derrubada). Este é hoje o caso comum: ver o aviso em
+     *     `consultarEventos`, em `sefin.mjs`.
+     *
+     * A diferença entre `false` e `null` é a parte que importa. Um booleano
+     * transformaria "o ADN não respondeu" em "a nota não foi cancelada", que
+     * é afirmar o que não se mediu — e é o tipo de engano que faz alguém
+     * cancelar duas vezes ou refaturar um serviço.
+     *
+     * Quando vier `null`, a conferência autoritativa é a consulta pública do
+     * portal (tem captcha, então é tarefa de gente): o cancelamento aparece
+     * num bloco "Evento de Cancelamento de NFS-e". Repare que o campo
+     * "Situação da NFS-e" continua `100 - NFS-e Gerada` mesmo em nota
+     * cancelada — ele descreve a GERAÇÃO, não a validade.
      */
     async cancelamentoRegistrado(chaveAcesso) {
-      const r = await consultarEventos(cfg, chaveAcesso);
+      let r;
+      try {
+        r = await consultarEventos(cfg, chaveAcesso);
+      } catch (e) {
+        return {
+          registrado: null,
+          conferido: false,
+          status: null,
+          erro: e instanceof Error ? e.message : String(e),
+          xml: null,
+          bruto: "",
+          ondeConferir: CONSULTA_PUBLICA,
+        };
+      }
+
       const xml = descompactar(
         r.json?.eventosXmlGZipB64 ?? r.json?.EventosXmlGZipB64 ?? r.json?.eventoXmlGZipB64,
       );
       const corpo = `${xml ?? ""} ${r.texto ?? ""}`;
+      const achou = corpo.includes(TIPO_CANCELAMENTO);
+      // 2xx é o que separa "a rota respondeu e não tem o evento" de "não deu
+      // para perguntar". Sem isso, todo 404 viraria um "não cancelada".
+      const conferido = achou || (r.status >= 200 && r.status < 300);
+
       return {
-        registrado: corpo.includes(TIPO_CANCELAMENTO),
+        registrado: achou ? true : conferido ? false : null,
+        conferido,
         status: r.status,
         xml,
         bruto: (r.texto ?? "").slice(0, 2000),
+        ...(conferido ? {} : { ondeConferir: CONSULTA_PUBLICA }),
       };
     },
 
