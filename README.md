@@ -129,6 +129,25 @@ const c = await nfse.cancelar({
 O **prazo é definido por cada município**. Fora dele a Receita recusa, e o
 caminho passa a ser substituição, não cancelamento.
 
+**Não deixe o `codigoMotivo` fixo.** Ele parece burocracia e é a única coisa
+que separa *"refaça a nota"* (1) de *"não havia o que faturar"* (2). Como
+cobrança sem nota válida costuma voltar para a fila de faturamento, mandar
+sempre `1` faz o sistema refaturar serviço que não aconteceu. Pergunte ao
+usuário e guarde o código junto da nota.
+
+Depois de cancelar, confirme **na Receita** — o `ok: true` diz que ela aceitou
+o pedido, não que o evento entrou na nota:
+
+```js
+const c = await nfse.cancelamentoRegistrado(chaveAcesso);
+c.registrado;   // true quando o evento 101101 está na lista da nota
+c.bruto;        // corpo cru, porque o formato desta resposta não é documentado
+```
+
+A nota **não some** quando é cancelada: ela continua existindo e o que muda é
+a lista de eventos dela. Por isso a consulta é no ADN (`consultarEventos`) e
+não no Sefin — perguntar "a nota existe?" responderia "sim" nos dois casos.
+
 ### DANFSe (o PDF)
 
 ```js

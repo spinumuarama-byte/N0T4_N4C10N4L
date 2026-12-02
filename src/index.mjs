@@ -10,6 +10,7 @@ import {
   enviarEvento,
   consultarNfse,
   consultarPorDps,
+  consultarEventos,
   descompactar,
   descreverErro,
   listarErros,
@@ -18,6 +19,7 @@ import {
 export { FAIXAS_SERIE, MOTIVO, TIPO_CANCELAMENTO, CHAVE_VALIDA };
 export { montarDps, montarIdDps, competenciaValida, hojeSP, dataHoraEmissao };
 export { assinarDps, conferirRegras, descreverErro, listarErros, descompactar };
+export { consultarEventos };
 
 const extrairChave = (j) => j?.chaveAcesso ?? j?.ChaveAcesso ?? j?.chave ?? null;
 const extrairTag = (xml, t) => xml?.match(new RegExp(`<${t}>([^<]+)</${t}>`))?.[1] ?? null;
@@ -131,6 +133,32 @@ export function criarEmissor(configEntrada) {
 
     consultar: (chaveAcesso) => consultarNfse(cfg, chaveAcesso),
     consultarPorDps: (idDps) => consultarPorDps(cfg, idDps),
+    consultarEventos: (chaveAcesso) => consultarEventos(cfg, chaveAcesso),
+
+    /**
+     * Confere NA RECEITA se o cancelamento ficou registrado.
+     *
+     * Vale rodar depois de cancelar: o `ok: true` de `cancelar` diz que a
+     * Receita aceitou o pedido, não que o evento entrou na nota. Só esta
+     * lista prova isso — e é ela que um fiscal consulta.
+     *
+     * O formato da resposta não está documentado e muda entre as rotas, por
+     * isso a procura é pelo tipo do evento no corpo cru, que vem junto para
+     * você inspecionar quando a resposta surpreender.
+     */
+    async cancelamentoRegistrado(chaveAcesso) {
+      const r = await consultarEventos(cfg, chaveAcesso);
+      const xml = descompactar(
+        r.json?.eventosXmlGZipB64 ?? r.json?.EventosXmlGZipB64 ?? r.json?.eventoXmlGZipB64,
+      );
+      const corpo = `${xml ?? ""} ${r.texto ?? ""}`;
+      return {
+        registrado: corpo.includes(TIPO_CANCELAMENTO),
+        status: r.status,
+        xml,
+        bruto: (r.texto ?? "").slice(0, 2000),
+      };
+    },
 
     /** Busca o PDF oficial no ADN. Leia o aviso em `danfse.mjs`. */
     danfse: (chaveAcesso, opcoes) => baixarDanfse(cfg, chaveAcesso, opcoes),

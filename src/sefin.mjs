@@ -112,6 +112,22 @@ export function consultarPorDps(cfg, idDps) {
   });
 }
 
+/**
+ * Lista os eventos registrados numa nota. Fica no ADN, não no Sefin.
+ *
+ * É o que confirma um cancelamento de verdade: o 2xx do envio prova que a
+ * Receita aceitou o pedido naquele instante; quem prova que o evento ficou
+ * registrado é esta lista — e é ela que um fiscal consulta. A nota continua
+ * existindo depois de cancelada; o que muda é esta lista.
+ */
+export function consultarEventos(cfg, chaveAcesso) {
+  return requisicao(cfg, {
+    host: cfg.endpoint.adn,
+    caminho: `/NFSe/${encodeURIComponent(chaveAcesso)}/Eventos`,
+    metodo: "GET",
+  });
+}
+
 /** Registra um evento na nota. Cancelamento é um evento. */
 export function enviarEvento(cfg, chaveAcesso, xmlEventoAssinado) {
   const pedidoRegistroEventoXmlGZipB64 = zlib
