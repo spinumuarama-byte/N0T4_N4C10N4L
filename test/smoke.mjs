@@ -18,7 +18,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { validateXML } from "xmllint-wasm";
-import { criarEmissor, conferirRegras } from "../src/index.mjs";
+import { criarEmissor, conferirRegras, cnpjDoCertificado } from "../src/index.mjs";
 import { montarCancelamento, assinarEvento } from "../src/evento.mjs";
 import { normalizarConfig } from "../src/config.mjs";
 
@@ -192,6 +192,46 @@ try {
   falhou("motivo curto deve ser recusado", "aceitou");
 } catch {
   ok("motivo curto demais recusado");
+}
+
+// ---- 7. CNPJ do titular no certificado --------------------------------------
+// Um e-CNPJ traz mais de um numero de 14 digitos no subject: o da autoridade
+// de registro vem ANTES do titular. Pegar o primeiro acusava divergencia num
+// certificado correto -- alarme falso bem na hora de emitir.
+console.log("");
+console.log("[7] CNPJ do titular no certificado");
+
+// Os subjects sao montados por linha porque e assim que o Node os entrega
+// (`X509Certificate.subject` separa os campos por quebra de linha).
+const subjectDe = (...linhas) => linhas.join(String.fromCharCode(10));
+
+for (const [nome, subject, esperado] of [
+  [
+    "AR antes do titular (caso real)",
+    subjectDe(
+      "C=BR",
+      "O=ICP-Brasil",
+      "OU=Certificado Digital PJ A1",
+      "OU=64003507000181",
+      "OU=AC SyngularID Multipla",
+      "CN=RAZAO SOCIAL TRUNCADA L:65730965000185",
+    ),
+    "65730965000185",
+  ],
+  [
+    "CN no padrao nome:cnpj",
+    subjectDe("C=BR", "CN=EMPRESA EXEMPLO LTDA:11222333000181"),
+    "11222333000181",
+  ],
+  [
+    "CN fora do padrao cai no ultimo do subject",
+    subjectDe("C=BR", "OU=64003507000181", "OU=12345678000199", "CN=NOME SEM CNPJ"),
+    "12345678000199",
+  ],
+  ["sem CNPJ nenhum devolve null", subjectDe("C=BR", "CN=NOME"), null],
+]) {
+  const achado = cnpjDoCertificado(subject);
+  conferir(nome, achado === esperado, `achou ${achado}, esperava ${esperado}`);
 }
 
 // ---- resultado ---------------------------------------------------------------

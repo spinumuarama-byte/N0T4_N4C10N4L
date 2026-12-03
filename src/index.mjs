@@ -27,6 +27,40 @@ export { consultarEventos };
  */
 export const CONSULTA_PUBLICA = "https://www.nfse.gov.br/consultapublica";
 
+/**
+ * O CNPJ do TITULAR do certificado ICP-Brasil.
+ *
+ * Parece coisa de uma linha e não é: o subject de um e-CNPJ costuma trazer
+ * mais de um número de 14 dígitos. Um certificado real da ICP-Brasil:
+ *
+ *   C=BR
+ *   O=ICP-Brasil
+ *   OU=Certificado Digital PJ A1
+ *   OU=64003507000181          <- CNPJ da autoridade de registro
+ *   OU=AC SyngularID Multipla
+ *   CN=RAZAO SOCIAL DA EMPRESA L:65730965000185   <- CNPJ do titular
+ *
+ * Pegar "o primeiro número de 14 dígitos" devolve o da AR, e a conferência
+ * acusa divergência num certificado perfeitamente correto — alarme falso
+ * logo antes de emitir, que é a pior hora para duvidar da ferramenta.
+ *
+ * A regra do titular é o CN: `RAZÃO SOCIAL:CNPJ`. A razão social é truncada
+ * para o CN caber em 64 caracteres (daí o "L" solto de "LTDA" no exemplo),
+ * mas o CNPJ fica sempre no fim, depois dos dois-pontos.
+ *
+ * Se o CN não seguir o padrão, a última tentativa é o último número de 14
+ * dígitos do subject — vem depois da AR na ordem dos campos.
+ */
+export function cnpjDoCertificado(subject) {
+  const cn = String(subject ?? "")
+    .split(/\r?\n/)
+    .find((linha) => linha.startsWith("CN="));
+  const doCn = cn?.match(/[:=](\d{14})\s*$/)?.[1];
+  if (doCn) return doCn;
+  const todos = String(subject ?? "").match(/\b\d{14}\b/g);
+  return todos?.[todos.length - 1] ?? null;
+}
+
 const extrairChave = (j) => j?.chaveAcesso ?? j?.ChaveAcesso ?? j?.chave ?? null;
 const extrairTag = (xml, t) => xml?.match(new RegExp(`<${t}>([^<]+)</${t}>`))?.[1] ?? null;
 
@@ -216,7 +250,7 @@ export function criarEmissor(configEntrada) {
       const x = new X509Certificate(cfg.certificado.cert);
       const vence = new Date(x.validTo);
       const diasRestantes = Math.floor((vence - Date.now()) / 86400000);
-      const cnpjDoCert = (x.subject.match(/\b(\d{14})\b/) ?? [])[1] ?? null;
+      const cnpjDoCert = cnpjDoCertificado(x.subject);
 
       let conexao;
       try {
@@ -236,6 +270,10 @@ export function criarEmissor(configEntrada) {
           validoAte: x.validTo,
           diasRestantes,
           expirado: diasRestantes < 0,
+          // Os dois lados viajam junto com o veredito: quando não batem, a
+          // tela mostra QUAIS não batem, em vez de só um "false" sem saída.
+          cnpj: cnpjDoCert,
+          cnpjEmitente: cfg.emitente.cnpj,
           cnpjConfere: cnpjDoCert === cfg.emitente.cnpj,
         },
         conexao,
