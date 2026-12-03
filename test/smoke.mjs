@@ -194,6 +194,28 @@ try {
   ok("motivo curto demais recusado");
 }
 
+// A justificativa é texto livre escrito por gente, então chega com acento e
+// com "&" (razão social do tipo "HENRIQUES & CIA"). Acento é byte UTF-8 e
+// passa direto; "&" precisa virar entidade, senão o XML quebra na cara da
+// Receita. Como o cancelamento não tem desfazer, isso se testa aqui e não
+// descobrindo na hora.
+for (const [nome, texto] of [
+  ["acento na justificativa", "Cancelamento por nao prestacao do servico a clinica Sao Jose."],
+  ["acento de verdade", "Cancelamento por não prestação do serviço à clínica São José."],
+  ["e comercial vira entidade", "A pedido da HENRIQUES & CIA, serviço não prestado."],
+]) {
+  const ev = montarCancelamento(cfg, { chaveAcesso: chave, motivo: texto });
+  const assinado = assinarEvento(ev.xml, ev.id, certificado);
+  const erro = await validarNoXsd(assinado, "pedRegEvento_v1.01.xsd");
+  const noXml = assinado.match(/<xMotivo>([^<]*)<\/xMotivo>/)?.[1] ?? "(ausente)";
+  conferir(`${nome} — passa no XSD`, erro === null, erro);
+  conferir(
+    `${nome} — texto chega inteiro`,
+    noXml === texto.replace(/&/g, "&amp;"),
+    `no XML veio "${noXml}"`,
+  );
+}
+
 // ---- 7. CNPJ do titular no certificado --------------------------------------
 // Um e-CNPJ traz mais de um numero de 14 digitos no subject: o da autoridade
 // de registro vem ANTES do titular. Pegar o primeiro acusava divergencia num
