@@ -47,19 +47,50 @@ const digitos = (v) => String(v ?? "").replace(/\D/g, "");
  * @property {number} [emitente.serie]    padrão 1 (faixa de aplicativo próprio)
  * @property {string} [emitente.telefone]
  * @property {string} [emitente.email]
- * @property {object} [emitente.regime]   padrão: Simples Nacional ME/EPP
+ * @property {string|object} [emitente.regime] "simples" (padrão), "mei", "presumido", "real" ou { opSimpNac, regApTribSN, regEspTrib }
  * @property {object} servico
  * @property {string} servico.cTribNac    código de tributação nacional
  * @property {string} servico.cTribMun    código do serviço no município
  * @property {string} servico.descricao
  * @property {string} [servico.cNBS]
  * @property {string} [servico.pTotTribSN] percentual total de tributos do SN
+ * @property {string} [servico.pAliqISS]  alíquota de ISS em % (fora do Simples)
+ * @property {string} [servico.pAliqPis]  padrão 0.65 fora do Simples
+ * @property {string} [servico.pAliqCofins] padrão 3.00 fora do Simples
+ * @property {{fed: string, est?: string, mun: string}} [servico.pTotTrib] % aproximado de tributos (fora do Simples)
  * @property {object} certificado
  * @property {string} certificado.cert    certificado A1 em PEM
  * @property {string} certificado.key     chave privada em PEM
  * @property {string} [verAplic]          identifica seu sistema nos XMLs
  * @property {boolean} [leiauteNT009]     ver aviso no README
  */
+
+/**
+ * Regime do emitente. Aceita o objeto do leiaute ({ opSimpNac, regApTribSN,
+ * regEspTrib }) ou um atalho: "simples" (padrão), "mei", "presumido", "real".
+ *
+ * Lucro Presumido e Lucro Real são "Não Optante" do Simples (opSimpNac 1): o
+ * leiaute proíbe regApTribSN nesse caso, e o total de tributos deixa de ser o
+ * pTotTribSN do Simples.
+ */
+const ATALHOS_REGIME = { simples: "3", mei: "2", presumido: "1", real: "1" };
+function normalizarRegime(r) {
+  const objeto = r && typeof r === "object" ? r : {};
+  const atalho = typeof r === "string" ? ATALHOS_REGIME[r.toLowerCase()] ?? "?" : undefined;
+  const opSimpNac = String(objeto.opSimpNac ?? atalho ?? "3");
+  if (!["1", "2", "3"].includes(opSimpNac)) {
+    throw new Error(`nfse-nacional: emitente.regime inválido (${JSON.stringify(r)}). Use "simples", "mei", "presumido", "real" ou { opSimpNac }.`);
+  }
+  return Object.freeze({
+    opSimpNac,
+    // Só existe para optantes do Simples (2 e 3); para Não Optante o leiaute não aceita a tag.
+    regApTribSN: opSimpNac === "1" ? "" : String(objeto.regApTribSN ?? "1"),
+    regEspTrib: String(objeto.regEspTrib ?? "0"),
+  });
+}
+
+/** Percentual no formato do leiaute ("2.00"), ou "" quando ausente. */
+const pct = (v) => (v === null || v === undefined || String(v).trim() === "" ? "" : Number(String(v).replace(",", ".")).toFixed(2));
 
 export function normalizarConfig(entrada = {}) {
   const ambiente = entrada.ambiente === "producao" ? "producao" : "homologacao";
@@ -95,6 +126,12 @@ export function normalizarConfig(entrada = {}) {
     );
   }
 
+  const regime = normalizarRegime(e.regime);
+  const naoOptante = regime.opSimpNac === "1";
+  const pTotTrib = s.pTotTrib
+    ? Object.freeze({ fed: pct(s.pTotTrib.fed ?? s.pTotTrib.federal), est: pct(s.pTotTrib.est ?? s.pTotTrib.estadual ?? 0), mun: pct(s.pTotTrib.mun ?? s.pTotTrib.municipal) })
+    : null;
+
   return Object.freeze({
     ambiente,
     /** tpAmb do XML: 1 = produção, 2 = produção restrita. */
@@ -106,12 +143,7 @@ export function normalizarConfig(entrada = {}) {
       serie,
       telefone: digitos(e.telefone ?? ""),
       email: String(e.email ?? "").trim(),
-      regime: Object.freeze({
-        // 3 = Simples Nacional ME/EPP. Ver a limitação de regime no README.
-        opSimpNac: String(e.regime?.opSimpNac ?? "3"),
-        regApTribSN: String(e.regime?.regApTribSN ?? "1"),
-        regEspTrib: String(e.regime?.regEspTrib ?? "0"),
-      }),
+      regime,
     }),
     servico: Object.freeze({
       cTribNac: exigir(s.cTribNac, "servico.cTribNac"),
@@ -121,8 +153,18 @@ export function normalizarConfig(entrada = {}) {
       pTotTribSN: String(s.pTotTribSN ?? "0.00"),
       tribISSQN: String(s.tribISSQN ?? "1"),
       tpRetISSQN: String(s.tpRetISSQN ?? "1"),
-      cstPisCofins: String(s.cstPisCofins ?? "00"),
+      // Alíquota de ISS (%). Opcional: muitos municípios aplicam a cadastrada na Sefin.
+      pAliqISS: pct(s.pAliqISS),
+      // PIS/COFINS: no Simples vai CST 00 sem valores (como sempre foi). Fora do
+      // Simples o padrão é o regime cumulativo do Lucro Presumido: CST 01,
+      // PIS 0,65% e COFINS 3,00% sobre o valor do serviço.
+      cstPisCofins: String(s.cstPisCofins ?? (naoOptante ? "01" : "00")),
+      pAliqPis: naoOptante ? pct(s.pAliqPis ?? "0.65") : "",
+      pAliqCofins: naoOptante ? pct(s.pAliqCofins ?? "3.00") : "",
       tpRetPisCofins: String(s.tpRetPisCofins ?? "0"),
+      // Total aproximado de tributos (Lei 12.741). Fora do Simples: percentuais
+      // federal/estadual/municipal, ou nada (indTotTrib 0) quando não informado.
+      pTotTrib,
     }),
     certificado: Object.freeze({ cert, key }),
     verAplic: String(entrada.verAplic ?? "nfse-nacional").slice(0, 20),

@@ -27,6 +27,34 @@ const tagOpc = (nome, valor) =>
 const soDigitos = (v) => String(v ?? "").replace(/\D/g, "");
 
 /**
+ * Texto para campos do tipo TSString do leiaute (ex.: xInfComp).
+ *
+ * O padrão do XSD só aceita UMA linha e caracteres até U+00FF (Latin-1):
+ * quebra de linha, travessão "–", aspas curvas e emoji reprovam a DPS — e
+ * cada reprovação queima um número. Aqui: quebras viram " | ", pontuação
+ * tipográfica vira a equivalente ASCII e o resto fora do Latin-1 cai.
+ * Acentos do português (á, ç, õ…) estão no Latin-1 e passam intactos.
+ */
+export function textoLinhaUnica(valor, limite = 2000) {
+  const t = String(valor ?? "")
+    .normalize("NFC")
+    .replace(/[\u2013\u2014\u2212]/g, "-")
+    .replace(/[\u2018\u2019\u201A\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u2033]/g, '"')
+    .replace(/\u2026/g, "...")
+    .replace(/[\u2022\u25CF\u25AA]/g, "-")
+    .replace(/\s*\r?\n\s*/g, " | ")
+    .replace(/[\t\u00A0]+/g, " ")
+    .replace(/[^\x20-\x7E\u00A1-\u00FF]/g, "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+  return t.slice(0, limite).trim();
+}
+
+/** Valor monetário do leiaute ("123.45"). */
+const dinheiro = (v) => Number(v).toFixed(2);
+
+/**
  * Id do infDPS: `DPS` + município(7) + tipo de inscrição(1) + inscrição(14) +
  * série(5) + número(15). Tipo 1 = CPF, 2 = CNPJ.
  */
@@ -125,10 +153,15 @@ function blocoTomador(tomador) {
  * @param {string} p.municipioPrestacao  código IBGE onde o serviço foi prestado
  * @param {number} p.valor               valor do serviço
  * @param {string} p.competencia         AAAA-MM-DD
- * @param {string} [p.descricao]         sobrescreve servico.descricao nesta nota
+ * @param {string} [p.descricao]         sobrescreve servico.descricao nesta nota (até 2000, aceita várias linhas)
+ * @param {string} [p.informacoesComplementares] vai em infoCompl/xInfComp (uma linha, até 2000; ajustado por textoLinhaUnica)
+ * @param {object} [p.tributos]           por nota: { pAliqISS, tpRetISSQN, tpRetPisCofins, vRetIRRF, vRetCSLL, vRetCP }
  */
-export function montarDps(cfg, { numero, tomador, municipioPrestacao, valor, competencia, descricao }) {
+export function montarDps(cfg, { numero, tomador, municipioPrestacao, valor, competencia, descricao, informacoesComplementares, tributos }) {
   const { emitente, servico } = cfg;
+  const t = tributos ?? {};
+  const naoOptante = emitente.regime.opSimpNac === "1";
+  const infCompl = textoLinhaUnica(informacoesComplementares);
 
   const id = montarIdDps({
     municipio: emitente.municipio,
@@ -144,7 +177,7 @@ export function montarDps(cfg, { numero, tomador, municipioPrestacao, valor, com
     tagOpc("email", emitente.email) +
     `<regTrib>` +
     tag("opSimpNac", emitente.regime.opSimpNac) +
-    tag("regApTribSN", emitente.regime.regApTribSN) +
+    tagOpc("regApTribSN", emitente.regime.regApTribSN) +
     tag("regEspTrib", emitente.regime.regEspTrib) +
     `</regTrib>` +
     `</prest>`;
@@ -158,16 +191,43 @@ export function montarDps(cfg, { numero, tomador, municipioPrestacao, valor, com
     tag("xDescServ", descricao ?? servico.descricao) +
     tagOpc("cNBS", servico.cNBS) +
     `</cServ>` +
+    // Ordem do XSD em TCServ: locPrest, cServ, comExt, obra, atvEvento, infoCompl.
+    (infCompl ? `<infoCompl>${tag("xInfComp", infCompl)}</infoCompl>` : "") +
     `</serv>`;
+
+  // ISS: ordem do XSD em TCTribMunicipal — tribISSQN, ..., tpRetISSQN, pAliq.
+  const pAliqISS = t.pAliqISS != null && String(t.pAliqISS).trim() !== "" ? Number(String(t.pAliqISS).replace(",", ".")).toFixed(2) : servico.pAliqISS;
+  const tribMun =
+    `<tribMun>${tag("tribISSQN", servico.tribISSQN)}${tag("tpRetISSQN", String(t.tpRetISSQN ?? servico.tpRetISSQN))}` +
+    `${naoOptante ? tagOpc("pAliq", pAliqISS) : ""}</tribMun>`;
+
+  // PIS/COFINS e retenções federais. No Simples, o bloco de sempre (CST sem valores).
+  const tpRetPisCofins = String(t.tpRetPisCofins ?? servico.tpRetPisCofins);
+  let piscofins;
+  if (naoOptante && servico.pAliqPis !== "" && servico.cstPisCofins !== "00") {
+    const base = Number(valor);
+    piscofins =
+      `<piscofins>${tag("CST", servico.cstPisCofins)}${tag("vBCPisCofins", dinheiro(base))}` +
+      `${tag("pAliqPis", servico.pAliqPis)}${tag("pAliqCofins", servico.pAliqCofins)}` +
+      `${tag("vPis", dinheiro((base * Number(servico.pAliqPis)) / 100))}${tag("vCofins", dinheiro((base * Number(servico.pAliqCofins)) / 100))}` +
+      `${tag("tpRetPisCofins", tpRetPisCofins)}</piscofins>`;
+  } else {
+    piscofins = `<piscofins>${tag("CST", servico.cstPisCofins)}${tag("tpRetPisCofins", tpRetPisCofins)}</piscofins>`;
+  }
+  const retencao = (nome, v) => (Number(v) > 0 ? tag(nome, dinheiro(v)) : "");
+  const tribFed = `<tribFed>${piscofins}${retencao("vRetCP", t.vRetCP)}${retencao("vRetIRRF", t.vRetIRRF)}${retencao("vRetCSLL", t.vRetCSLL)}</tribFed>`;
+
+  // Total aproximado de tributos: pTotTribSN no Simples; fora dele, percentuais ou indTotTrib 0.
+  const totTrib = !naoOptante
+    ? tag("pTotTribSN", servico.pTotTribSN)
+    : servico.pTotTrib
+      ? `<pTotTrib>${tag("pTotTribFed", servico.pTotTrib.fed)}${tag("pTotTribEst", servico.pTotTrib.est)}${tag("pTotTribMun", servico.pTotTrib.mun)}</pTotTrib>`
+      : tag("indTotTrib", "0");
 
   const valores =
     `<valores>` +
     `<vServPrest>${tag("vServ", Number(valor).toFixed(2))}</vServPrest>` +
-    `<trib>` +
-    `<tribMun>${tag("tribISSQN", servico.tribISSQN)}${tag("tpRetISSQN", servico.tpRetISSQN)}</tribMun>` +
-    `<tribFed><piscofins>${tag("CST", servico.cstPisCofins)}${tag("tpRetPisCofins", servico.tpRetPisCofins)}</piscofins></tribFed>` +
-    `<totTrib>${tag("pTotTribSN", servico.pTotTribSN)}</totTrib>` +
-    `</trib>` +
+    `<trib>${tribMun}${tribFed}<totTrib>${totTrib}</totTrib></trib>` +
     `</valores>`;
 
   const infDps =
