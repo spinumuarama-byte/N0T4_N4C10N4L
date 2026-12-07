@@ -312,6 +312,15 @@ conferir("Simples continua com regApTribSN e pTotTribSN", dpsPj.xml.includes("<r
 try { normalizarConfig({ ...base, emitente: { ...base.emitente, regime: "lucro" } }); falhou("regime desconhecido deve ser recusado", "aceitou"); }
 catch { ok("regime desconhecido recusado"); }
 
+// ---- 9. Município sem código próprio (ex.: Maringá) ---------------------------
+console.log("\n[9] município sem código de serviço próprio");
+const semMun = criarEmissor({ ...base, emitente: { ...base.emitente, regime: "presumido" }, servico: { cTribNac: "040101", descricao: "Consulta ginecológica.", cNBS: "123012200", pAliqISS: "2", pTotTrib: { fed: "11.33", mun: "2.00" } } });
+const dpsSemMun = semMun.montar({ ...pj, numero: 20 });
+conferir("sem cTribMun no XML", !dpsSemMun.xml.includes("cTribMun"));
+conferir("com NBS", dpsSemMun.xml.includes("<cNBS>123012200</cNBS>"));
+conferir("passa no XSD", (await validarNoXsd(dpsSemMun.xml, "DPS_v1.01.xsd")) === null, await validarNoXsd(dpsSemMun.xml, "DPS_v1.01.xsd"));
+conferir("regras não acusam E0315 sem código municipal", !conferirRegras(semMun.config, pj).some((p) => p.codigo === "E0315"));
+
 // ---- resultado ---------------------------------------------------------------
 console.log(falhas === 0 ? "\nTudo certo.\n" : `\n${falhas} falha(s).\n`);
 process.exit(falhas === 0 ? 0 : 1);
