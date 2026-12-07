@@ -256,6 +256,62 @@ for (const [nome, subject, esperado] of [
   conferir(nome, achado === esperado, `achou ${achado}, esperava ${esperado}`);
 }
 
+// ---- 8. Lucro Presumido e informações complementares -------------------------
+// Clínica médica no Lucro Presumido: Não Optante do Simples, ISS com alíquota,
+// PIS/COFINS cumulativos com valores, retenções quando o tomador é PJ, e o
+// texto que o paciente usa para deduzir no IR.
+console.log("\n[8] Lucro Presumido e informações complementares");
+const presumido = criarEmissor({
+  ...base,
+  emitente: { ...base.emitente, regime: "presumido" },
+  servico: { cTribNac: "040101", cTribMun: "401", descricao: "Consulta médica.", pAliqISS: "3", pTotTrib: { fed: "13.33", mun: "3.00" } },
+});
+const descMedica = [
+  "Consulta médica em Ginecologia e Obstetrícia realizada em 03/12/2026",
+  "por Dra. Carolina Rossato Fernandes – CRM-PR 12345, RQE 6789.",
+  "Paciente: MARIA DA SILVA, CPF 111.444.777-35.",
+  "Pagamento efetuado por JOÃO DA SILVA, CPF 529.982.247-25 (cônjuge).",
+].join("\n");
+const infMedica = "Documento válido para dedução no IRPF – Lei 9.250/95, art. 8º, II, “a”.\nServiço prestado sem retenção.";
+const dpsPres = presumido.montar({
+  ...pj, numero: 10, tomador: { documento: "52998224725", nome: "JOÃO DA SILVA" },
+  descricao: descMedica, informacoesComplementares: infMedica,
+});
+conferir("Não Optante (opSimpNac 1)", dpsPres.xml.includes("<opSimpNac>1</opSimpNac>"));
+conferir("sem regApTribSN (proibido fora do Simples)", !dpsPres.xml.includes("regApTribSN"));
+conferir("alíquota de ISS informada", dpsPres.xml.includes("<pAliq>3.00</pAliq>"));
+conferir("PIS/COFINS cumulativos com valores",
+  dpsPres.xml.includes("<CST>01</CST><vBCPisCofins>2000.00</vBCPisCofins><pAliqPis>0.65</pAliqPis><pAliqCofins>3.00</pAliqCofins><vPis>13.00</vPis><vCofins>60.00</vCofins>"),
+  dpsPres.xml.match(/<piscofins>.*<\/piscofins>/)?.[0]);
+conferir("total aproximado em percentuais", dpsPres.xml.includes("<pTotTrib><pTotTribFed>13.33</pTotTribFed><pTotTribEst>0.00</pTotTribEst><pTotTribMun>3.00</pTotTribMun></pTotTrib>"));
+conferir("descrição mantém as quebras de linha", dpsPres.xml.includes("realizada em 03/12/2026\npor Dra."));
+const xInf = dpsPres.xml.match(/<xInfComp>([^<]*)<\/xInfComp>/)?.[1] ?? "";
+conferir("informações complementares em uma linha, sem travessão nem aspas curvas",
+  xInf === 'Documento válido para dedução no IRPF - Lei 9.250/95, art. 8º, II, "a". | Serviço prestado sem retenção.'.replace(/"/g, "&quot;"), xInf);
+conferir("passa no XSD", (await validarNoXsd(dpsPres.xml, "DPS_v1.01.xsd")) === null, await validarNoXsd(dpsPres.xml, "DPS_v1.01.xsd"));
+const assinPres = presumido.assinar(dpsPres.xml, dpsPres.id);
+conferir("assinado passa no XSD", (await validarNoXsd(assinPres, "DPS_v1.01.xsd")) === null, await validarNoXsd(assinPres, "DPS_v1.01.xsd"));
+
+const dpsRet = presumido.montar({ ...pj, numero: 11, tributos: { pAliqISS: "2,5", tpRetISSQN: "2", tpRetPisCofins: "3", vRetIRRF: 30, vRetCSLL: 20 } });
+conferir("retenções por nota (ISS retido, IRRF, CSLL)",
+  dpsRet.xml.includes("<tpRetISSQN>2</tpRetISSQN><pAliq>2.50</pAliq>") && dpsRet.xml.includes("<vRetIRRF>30.00</vRetIRRF><vRetCSLL>20.00</vRetCSLL>") && dpsRet.xml.includes("<tpRetPisCofins>3</tpRetPisCofins>"));
+conferir("com retenções passa no XSD", (await validarNoXsd(dpsRet.xml, "DPS_v1.01.xsd")) === null, await validarNoXsd(dpsRet.xml, "DPS_v1.01.xsd"));
+
+const semTot = criarEmissor({ ...base, emitente: { ...base.emitente, regime: "presumido" } }).montar({ ...pj, numero: 12 });
+conferir("sem percentuais, indTotTrib 0", semTot.xml.includes("<totTrib><indTotTrib>0</indTotTrib></totTrib>"));
+conferir("presumido mínimo passa no XSD", (await validarNoXsd(semTot.xml, "DPS_v1.01.xsd")) === null, await validarNoXsd(semTot.xml, "DPS_v1.01.xsd"));
+
+const cfgP = presumido.config;
+conferir("descrição acima de 2000 é barrada antes de enviar",
+  conferirRegras(cfgP, { ...pj, descricao: "x".repeat(2001) }).some((p) => p.codigo === "xDescServ"));
+conferir("informação complementar acima de 2000 é barrada",
+  conferirRegras(cfgP, { ...pj, informacoesComplementares: "y".repeat(2001) }).some((p) => p.codigo === "xInfComp"));
+conferir("retenções maiores que o valor são barradas",
+  conferirRegras(cfgP, { ...pj, tributos: { vRetIRRF: 3000 } }).length > 0);
+conferir("Simples continua com regApTribSN e pTotTribSN", dpsPj.xml.includes("<regApTribSN>1</regApTribSN>") && dpsPj.xml.includes("<pTotTribSN>6.00</pTotTribSN>"));
+try { normalizarConfig({ ...base, emitente: { ...base.emitente, regime: "lucro" } }); falhou("regime desconhecido deve ser recusado", "aceitou"); }
+catch { ok("regime desconhecido recusado"); }
+
 // ---- resultado ---------------------------------------------------------------
 console.log(falhas === 0 ? "\nTudo certo.\n" : `\n${falhas} falha(s).\n`);
 process.exit(falhas === 0 ? 0 : 1);

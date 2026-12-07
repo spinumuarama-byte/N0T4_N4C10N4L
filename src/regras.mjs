@@ -1,5 +1,5 @@
 import { FAIXAS_SERIE } from "./config.mjs";
-import { competenciaValida, hojeSP } from "./dps.mjs";
+import { competenciaValida, hojeSP, textoLinhaUnica } from "./dps.mjs";
 
 /**
  * Regras de negócio da Receita conferidas ANTES de enviar.
@@ -42,7 +42,7 @@ function digitosValidosCnpj(cnpj) {
 /**
  * @returns {{codigo: string, mensagem: string}[]} vazio quando está tudo certo
  */
-export function conferirRegras(cfg, { tomador, municipioPrestacao, valor, competencia }) {
+export function conferirRegras(cfg, { tomador, municipioPrestacao, valor, competencia, descricao, informacoesComplementares, tributos }) {
   const problemas = [];
   const acusar = (codigo, mensagem) => problemas.push({ codigo, mensagem });
 
@@ -91,6 +91,21 @@ export function conferirRegras(cfg, { tomador, municipioPrestacao, valor, compet
     acusar("E0302", "Município da prestação do serviço ausente ou fora do formato IBGE.");
   }
 
+  // Limites do XSD: passar disso reprova a DPS inteira (e queima o número).
+  const desc = String(descricao ?? cfg.servico.descricao ?? "");
+  if (desc.trim().length > 2000) {
+    acusar("xDescServ", `A descrição do serviço tem ${desc.trim().length} caracteres; o máximo é 2000.`);
+  }
+  if (informacoesComplementares != null && String(informacoesComplementares).trim() !== "") {
+    const inf = textoLinhaUnica(informacoesComplementares, Infinity);
+    if (inf.length > 2000) acusar("xInfComp", `As informações complementares têm ${inf.length} caracteres; o máximo é 2000.`);
+    if (!inf) acusar("xInfComp", "As informações complementares ficaram vazias depois de ajustadas ao padrão do leiaute.");
+  }
+
+  // Retenções federais não podem passar do valor do serviço.
+  const t = tributos ?? {};
+  const retido = ["vRetIRRF", "vRetCSLL", "vRetCP"].reduce((a, k) => a + (Number(t[k]) || 0), 0);
+  if (retido > Number(valor)) acusar("—", "A soma das retenções federais é maior que o valor do serviço.");
   // O Anexo I não define valor mínimo, mas zero ou negativo não faz sentido.
   if (!(Number(valor) > 0)) {
     acusar("—", "O valor do serviço precisa ser maior que zero.");

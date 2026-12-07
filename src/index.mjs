@@ -1,6 +1,6 @@
 import { X509Certificate } from "node:crypto";
 import { normalizarConfig, FAIXAS_SERIE } from "./config.mjs";
-import { montarDps, montarIdDps, competenciaValida, hojeSP, dataHoraEmissao } from "./dps.mjs";
+import { montarDps, montarIdDps, competenciaValida, hojeSP, dataHoraEmissao, textoLinhaUnica } from "./dps.mjs";
 import { assinarDps } from "./assinar.mjs";
 import { montarCancelamento, assinarEvento, MOTIVO, TIPO_CANCELAMENTO } from "./evento.mjs";
 import { conferirRegras } from "./regras.mjs";
@@ -17,7 +17,7 @@ import {
 } from "./sefin.mjs";
 
 export { FAIXAS_SERIE, MOTIVO, TIPO_CANCELAMENTO, CHAVE_VALIDA };
-export { montarDps, montarIdDps, competenciaValida, hojeSP, dataHoraEmissao };
+export { montarDps, montarIdDps, competenciaValida, hojeSP, dataHoraEmissao, textoLinhaUnica };
 export { assinarDps, conferirRegras, descreverErro, listarErros, descompactar };
 export { consultarEventos };
 
@@ -99,7 +99,10 @@ export function criarEmissor(configEntrada) {
      * @param {string} dados.municipioPrestacao código IBGE
      * @param {number} dados.valor
      * @param {string} dados.competencia        AAAA-MM-DD
-     * @param {string} [dados.descricao]        sobrescreve a descrição padrão
+     * @param {string} [dados.descricao]        sobrescreve a descrição padrão (até 2000, aceita várias linhas)
+     * @param {string} [dados.informacoesComplementares] infoCompl/xInfComp: uma linha, até 2000 (quebras e
+     *   caracteres fora do Latin-1 são ajustados por textoLinhaUnica)
+     * @param {object} [dados.tributos]         por nota: { pAliqISS, tpRetISSQN, tpRetPisCofins, vRetIRRF, vRetCSLL, vRetCP }
      * @param {(p: {xml: string, id: string, numero: number}) => Promise<void>} [dados.antesDeEnviar]
      *   Chamado com o DPS já assinado, antes do envio. Grave aqui: se a
      *   resposta se perder (timeout, cold start), o número e o XML ficam

@@ -64,6 +64,44 @@ const nfse = criarEmissor({
 });
 ```
 
+### Lucro Presumido (fora do Simples)
+
+```js
+const nfse = criarEmissor({
+  emitente: { cnpj, municipio, serie: 1, regime: "presumido" }, // ou "real"
+  servico: {
+    cTribNac: "040101", cTribMun: "401", descricao: "Consulta médica.",
+    pAliqISS: "3",                     // % de ISS (opcional: o município pode aplicar a dele)
+    // PIS 0,65% e COFINS 3,00% (CST 01) são o padrão; mude com pAliqPis/pAliqCofins/cstPisCofins
+    pTotTrib: { fed: "13.33", mun: "3.00" }, // Lei 12.741; sem isso vai indTotTrib 0
+  },
+  certificado, verAplic,
+});
+
+// Retenções por nota (tomador pessoa jurídica que retém):
+await nfse.emitir({ ...dados, tributos: { tpRetISSQN: "2", tpRetPisCofins: "3", vRetIRRF: 30, vRetCSLL: 20 } });
+```
+
+No Simples o XML continua exatamente o mesmo de antes.
+
+### Descrição e informações complementares
+
+Dois campos de texto, com regras diferentes no leiaute:
+
+| Campo | Opção | Limite | Quebra de linha | Caracteres |
+|---|---|---|---|---|
+| `xDescServ` | `descricao` | 2000 | **aceita** | qualquer |
+| `xInfComp` | `informacoesComplementares` | 2000 | **não aceita** | só até U+00FF (Latin-1) |
+
+`informacoesComplementares` passa por `textoLinhaUnica`: quebras viram ` | `,
+travessão e aspas curvas viram `-` e `"`, e o que estiver fora do Latin-1 cai —
+porque cada um desses reprova a DPS e queima um número. Acentos do português
+passam intactos. Texto acima de 2000 é barrado antes do envio (`conferirRegras`).
+
+Uso típico em saúde: a descrição, em várias linhas, diz o serviço, a data, o
+profissional (CRM) e o paciente; as informações complementares levam a frase
+de dedução do IRPF.
+
 ### Antes da primeira emissão
 
 ```js
@@ -264,9 +302,11 @@ o mês que vem e faturado hoje tem competência **hoje**.
 
 ## Limitações conhecidas
 
-- **Só Simples Nacional.** O padrão é `opSimpNac: 3`. Lucro Presumido e Lucro
-  Real precisam de alíquota de ISS, base de cálculo e retenção, que o
-  construtor da DPS ainda não emite.
+- **Lucro Presumido / Real: validado só contra os XSDs.** O construtor emite
+  Não Optante (`regime: "presumido"`), alíquota de ISS, PIS/COFINS cumulativos
+  e retenções, e tudo passa nos esquemas oficiais — mas ainda não foi
+  autorizado pela Receita em produção. Regras de negócio (por exemplo, se o seu
+  município aceita `pAliq` informado) só a Receita confere.
 - **Um serviço por nota.** O leiaute aceita só um `cServ` por DPS mesmo, mas
   a descrição é a mesma para todas as notas (dá para sobrescrever por nota com
   `descricao`).
