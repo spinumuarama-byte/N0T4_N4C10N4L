@@ -50,7 +50,7 @@ const digitos = (v) => String(v ?? "").replace(/\D/g, "");
  * @property {string|object} [emitente.regime] "simples" (padrão), "mei", "presumido", "real" ou { opSimpNac, regApTribSN, regEspTrib }
  * @property {object} servico
  * @property {string} servico.cTribNac    código de tributação nacional
- * @property {string} servico.cTribMun    código do serviço no município
+ * @property {string} [servico.cTribMun]  código do serviço no município (opcional: há municípios, como Maringá, que não usam)
  * @property {string} servico.descricao
  * @property {string} [servico.cNBS]
  * @property {string} [servico.pTotTribSN] percentual total de tributos do SN
@@ -147,7 +147,8 @@ export function normalizarConfig(entrada = {}) {
     }),
     servico: Object.freeze({
       cTribNac: exigir(s.cTribNac, "servico.cTribNac"),
-      cTribMun: exigir(s.cTribMun, "servico.cTribMun"),
+      // Opcional no leiaute (minOccurs=0): vários municípios não têm código próprio e a nota sai só com o nacional.
+      cTribMun: String(s.cTribMun ?? "").trim(),
       descricao: exigir(s.descricao, "servico.descricao"),
       cNBS: String(s.cNBS ?? "").trim(),
       pTotTribSN: String(s.pTotTribSN ?? "0.00"),

@@ -82,7 +82,7 @@ export function conferirRegras(cfg, { tomador, municipioPrestacao, valor, compet
   }
 
   // E0315 — o código de serviço municipal "000" não é aceito.
-  if (/^0+$/.test(String(cfg.servico.cTribMun))) {
+  if (cfg.servico.cTribMun && /^0+$/.test(String(cfg.servico.cTribMun))) {
     acusar("E0315", 'O código de serviço municipal não pode ser "000".');
   }
 

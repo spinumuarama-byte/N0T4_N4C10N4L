@@ -187,7 +187,7 @@ export function montarDps(cfg, { numero, tomador, municipioPrestacao, valor, com
     `<locPrest>${tag("cLocPrestacao", soDigitos(municipioPrestacao))}</locPrest>` +
     `<cServ>` +
     tag("cTribNac", servico.cTribNac) +
-    tag("cTribMun", servico.cTribMun) +
+    tagOpc("cTribMun", servico.cTribMun) +
     tag("xDescServ", descricao ?? servico.descricao) +
     tagOpc("cNBS", servico.cNBS) +
     `</cServ>` +

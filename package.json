@@ -1,6 +1,6 @@
 {
   "name": "nfse-nacional",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Emissão de NFS-e pelo Padrão Nacional brasileiro (Sefin Nacional / ADN): monta a DPS, assina em XMLDSig, envia por mTLS, cancela e busca o DANFSe.",
   "keywords": [
     "nfse",
