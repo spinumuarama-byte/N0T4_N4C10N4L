@@ -21,6 +21,7 @@ import { validateXML } from "xmllint-wasm";
 import { criarEmissor, conferirRegras, cnpjDoCertificado } from "../src/index.mjs";
 import { montarCancelamento, assinarEvento } from "../src/evento.mjs";
 import { normalizarConfig } from "../src/config.mjs";
+import { dataHoraEmissao } from "../src/dps.mjs";
 
 let falhas = 0;
 const ok = (nome) => console.log(`  ok   ${nome}`);
@@ -311,6 +312,41 @@ conferir("retenções maiores que o valor são barradas",
 conferir("Simples continua com regApTribSN e pTotTribSN", dpsPj.xml.includes("<regApTribSN>1</regApTribSN>") && dpsPj.xml.includes("<pTotTribSN>6.00</pTotTribSN>"));
 try { normalizarConfig({ ...base, emitente: { ...base.emitente, regime: "lucro" } }); falhou("regime desconhecido deve ser recusado", "aceitou"); }
 catch { ok("regime desconhecido recusado"); }
+
+// ---- [9] margem de relogio no dhEmi -----------------------------------------
+//
+// Regressao real: em 16/12/2026 tres emissoes seguidas foram recusadas com
+// E0008 ("a data de emissao da DPS nao pode ser posterior a data do seu
+// processamento"). O `dhEmi` estava CERTO -- hora de Sao Paulo, offset
+// certo -- mas era o instante exato do envio. Com o relogio da Receita
+// alguns segundos atras do nosso, "agora" virou futuro.
+//
+// Tres notas anteriores tinham passado com 0 a 1 segundo de folga: nao
+// estavam corretas, estavam com sorte. Este teste existe para que a margem
+// nunca volte a zero.
+console.log("\n[9] margem de relogio no dhEmi");
+{
+  const antes = Date.now();
+  const emitido = new Date(dataHoraEmissao()).getTime();
+  const recuoS = (antes - emitido) / 1000;
+  conferir(
+    "dhEmi fica no passado, nunca no instante exato",
+    recuoS >= 30,
+    `recuou so ${recuoS.toFixed(1)}s -- margem pequena demais para absorver desvio de relogio`,
+  );
+  conferir(
+    "a margem nao chega a mudar o dia",
+    recuoS < 600,
+    `recuou ${recuoS.toFixed(1)}s, exagerado`,
+  );
+  // O parametro explicito tem que continuar mandando: os outros testes e a
+  // reprodutibilidade do XML dependem de poder fixar o instante.
+  conferir(
+    "instante explicito nao leva margem",
+    dataHoraEmissao(new Date("2026-03-10T15:00:00Z")) === "2026-03-10T12:00:00-03:00",
+    "passar uma data fixa tem que devolver exatamente ela",
+  );
+}
 
 // ---- resultado ---------------------------------------------------------------
 console.log(falhas === 0 ? "\nTudo certo.\n" : `\n${falhas} falha(s).\n`);

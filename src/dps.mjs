@@ -90,11 +90,28 @@ export function competenciaValida(dataServico, agora = new Date()) {
   return servico > hoje ? hoje : servico;
 }
 
+/** Quanto recuar o `dhEmi` para nunca cair no futuro do servidor da Receita. */
+const MARGEM_RELOGIO_MS = 90_000;
+
 /**
  * Data/hora com o fuso de São Paulo e o offset real daquele instante
  * (-03:00, ou -02:00 em horário de verão, se voltar a existir).
+ *
+ * RECUA UMA MARGEM. A regra E0008 da Receita diz que `dhEmi` não pode ser
+ * POSTERIOR à hora em que o servidor dela processa o documento -- ser
+ * anterior é normal, é o caso esperado. Sem margem, mandar "agora" faz o
+ * resultado depender de qual relógio está na frente: o nosso ou o da
+ * Receita. Com os dois a segundos de distância, a emissão vira cara ou
+ * coroa -- e quando perde, o número do DPS já foi consumido.
+ *
+ * 90 segundos absorvem desvio de relógio e a latência de assinar e enviar,
+ * e não custam nada: a nota continua sendo do mesmo minuto para qualquer
+ * efeito, e a competência (o mês) não se mexe.
+ *
+ * Passar um instante explícito desliga a margem -- os testes dependem de
+ * poder fixar a hora e obter sempre o mesmo XML.
  */
-export function dataHoraEmissao(agora = new Date()) {
+export function dataHoraEmissao(agora = new Date(Date.now() - MARGEM_RELOGIO_MS)) {
   const partes = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
